@@ -1,0 +1,10 @@
+# AI Clips Studio — зависимости (Python 3.11, Windows 10)
+PySide6>=6.7,<7            # интерфейс
+faster-whisper>=1.1        # распознавание речи (Whisper) локально
+opencv-python-headless>=4.9,<5   # слежение за лицом
+numpy>=1.26
+anthropic>=2.0             # Claude API (поиск интересных моментов)
+yt-dlp>=2025.1.1           # получение видео по ссылке (только открытые видео)
+requests>=2.31
+keyring>=25                # защищённое хранение ключей (Windows Credential Manager)
+tzdata>=2024.1             # часовые пояса для расписания (нужно на Windows)

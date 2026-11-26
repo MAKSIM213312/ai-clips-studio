@@ -221,3 +221,19 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# --- AI Clips Studio: локальные данные пользователя ---
+videos/*/*
+!videos/*/.gitkeep
+database/*.db
+database/*.db-*
+config/settings.json
+logs/*
+!logs/.gitkeep
+models/
+temp/
+tools/ffmpeg/
+assets/music/*
+!assets/music/.gitkeep
+!assets/music/README.txt
+!AI_Clips_Studio.spec
