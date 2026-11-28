@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Callable
 
 from app.paths import TEMP_DIR, font_dirs, music_dirs
-from subtitles.ass import build_ass
+from subtitles.ass import banner_window, build_ass
 from video_processing.ffmpeg import CancelledError, MediaInfo, audio_energy, extract_frame, run_ffmpeg
 from video_processing.presets import COLOR_FILTERS, preset as get_preset
 from video_processing.reframe import crop_x_expr, track_subject
@@ -93,6 +93,19 @@ def _pick_music(seed: int) -> Path | None:
     return random.Random(seed).choice(sorted(files))
 
 
+def _image_size(path: Path) -> tuple[int, int] | None:
+    try:
+        import cv2  # noqa: WPS433
+        import numpy as np  # noqa: WPS433
+        img = cv2.imdecode(np.fromfile(str(path), dtype=np.uint8), cv2.IMREAD_UNCHANGED)
+        if img is None:
+            return None
+        return int(img.shape[1]), int(img.shape[0])
+    except Exception:
+        log.warning("Не удалось прочитать картинку баннера %s", path, exc_info=True)
+        return None
+
+
 def file_hash(path: Path) -> str:
     h = hashlib.sha256()
     with path.open("rb") as f:
@@ -103,7 +116,7 @@ def file_hash(path: Path) -> str:
 
 def render_clip(*, src: Path, info: MediaInfo, start: float, end: float, words_abs: list[dict],
                 keywords: list[str], out_path: Path, options: dict, sub_style: dict, clip_id: int,
-                base: dict | None = None,
+                base: dict | None = None, banner_cfg: dict | None = None,
                 progress: Callable[[float], None] | None = None,
                 cancel: threading.Event | None = None) -> dict:
     """Рендерит клип. words_abs — слова с абсолютным временем исходного видео.
@@ -177,7 +190,27 @@ def render_clip(*, src: Path, info: MediaInfo, start: float, end: float, words_a
         v.append(f"scale={OUT_W}:{OUT_H}:force_original_aspect_ratio=increase:flags=lanczos,crop={OUT_W}:{OUT_H},setsar=1")
         graph.append(",".join(v) + chain_end)
 
-    post: list[str] = []
+    # баннер: картинка и/или текстовая плашка
+    banner = dict(banner_cfg or {})
+    use_banner = bool(opt.get("banner", banner.get("enabled"))) and (
+        (banner.get("image") and Path(banner["image"]).exists()) or banner.get("text", "").strip())
+    inputs = ["-ss", f"{start:.3f}", "-t", f"{dur:.3f}", "-i", str(src)]
+    music = _pick_music(clip_id) if opt.get("music") else None
+    music_idx = None
+    if music:
+        music_idx = inputs.count("-i")
+        inputs += ["-stream_loop", "-1", "-i", str(music)]
+    banner_idx = None
+    banner_img_h = 0
+    if use_banner and banner.get("image") and Path(banner["image"]).exists():
+        size = _image_size(Path(banner["image"]))
+        if size:
+            bw = int(OUT_W * float(banner.get("image_width", 0.45))) // 2 * 2
+            banner_img_h = int(bw * size[1] / max(1, size[0])) // 2 * 2
+            banner_idx = inputs.count("-i")
+            inputs += ["-loop", "1", "-framerate", str(FPS), "-i", str(banner["image"])]
+
+    pre: list[str] = []
     zoom = float(opt.get("zoom_amount", 1.08))
     if opt.get("dynamic_zoom") and zoom > 1.001:
         # зум-«пробивка» на каждой второй склейке; если склеек нет — медленный наезд
@@ -191,16 +224,36 @@ def render_clip(*, src: Path, info: MediaInfo, start: float, end: float, words_a
         else:
             frames = max(1, int(out_dur * FPS))
             zexpr = f"1+{zoom - 1:.4f}*in/{frames}"
-        post.append(f"zoompan=z='{zexpr}':x='iw/2-(iw/zoom/2)':y='(ih-ih/zoom)*0.42':d=1:s={OUT_W}x{OUT_H}:fps={FPS}")
+        pre.append(f"zoompan=z='{zexpr}':x='iw/2-(iw/zoom/2)':y='(ih-ih/zoom)*0.42':d=1:s={OUT_W}x{OUT_H}:fps={FPS}")
     color = COLOR_FILTERS.get(opt.get("color", "vivid") if opt.get("color_grade", True) else "none", "")
     if color:
-        post.append(color)
+        pre.append(color)
+    cur = "[vbase]"
+    if pre:
+        graph.append(cur + ",".join(pre) + "[vcol]")
+        cur = "[vcol]"
+    pos = float(banner.get("position", 0.12))
+    if banner_idx is not None:
+        a, b = banner_window(banner, out_dur)
+        y_top = max(0, int(OUT_H * pos - banner_img_h / 2))
+        bchain = [f"[{banner_idx}:v]scale={bw}:{banner_img_h}:flags=lanczos,format=rgba",
+                  f"colorchannelmixer=aa={float(banner.get('opacity', 1.0)):.2f}"]
+        if banner.get("show") != "always":
+            bchain.append(f"fade=t=in:st={a:.2f}:d=0.3:alpha=1,fade=t=out:st={max(a, b - 0.3):.2f}:d=0.3:alpha=1")
+        graph.append(",".join(bchain) + "[bn]")
+        graph.append(f"{cur}[bn]overlay=x=(W-w)/2:y={y_top}:shortest=1:enable='between(t,{a:.2f},{b:.2f})'[vban]")
+        cur = "[vban]"
+    post: list[str] = []
     if opt.get("transitions", True):
         post.append(f"fade=t=in:st=0:d=0.25,fade=t=out:st={max(0.0, out_dur - 0.35):.2f}:d=0.35")
-    if sub_style.get("enabled", True) and out_words:
+    want_subs = sub_style.get("enabled", True) and out_words
+    banner_text = use_banner and banner.get("text", "").strip()
+    if want_subs or banner_text:
         style = dict(sub_style)
         style["animation"] = opt.get("sub_animation", style.get("animation", "pop"))
-        build_ass(out_words, work / "subs.ass", style, keywords, out_dur)
+        text_y = pos + ((banner_img_h / 2 + 70) / OUT_H if banner_idx is not None else 0)
+        build_ass(out_words if want_subs else [], work / "subs.ass", style, keywords, out_dur,
+                  banner=banner if banner_text else None, banner_y=min(0.95, text_y))
         fonts = work / "fonts"
         fonts.mkdir(exist_ok=True)
         for d in font_dirs():
@@ -209,10 +262,9 @@ def render_clip(*, src: Path, info: MediaInfo, start: float, end: float, words_a
                     shutil.copy2(f, fonts / f.name)
         post.append("ass=subs.ass:fontsdir=fonts")
     post.append("format=yuv420p")
-    graph.append("[vbase]" + ",".join(post) + "[vout]")
+    graph.append(cur + ",".join(post) + "[vout]")
 
     # 5. звук
-    inputs = ["-ss", f"{start:.3f}", "-t", f"{dur:.3f}", "-i", str(src)]
     if info.has_audio:
         a = ["[0:a]aresample=48000"]
         if multi:
@@ -225,12 +277,10 @@ def render_clip(*, src: Path, info: MediaInfo, start: float, end: float, words_a
         voice = ",".join(a)
     else:
         voice = f"anullsrc=r=48000:cl=stereo,atrim=0:{out_dur:.3f}"
-    music = _pick_music(clip_id) if opt.get("music") else None
     if music:
-        inputs += ["-stream_loop", "-1", "-i", str(music)]
         vol = float(opt.get("music_volume", 0.10))
         graph.append(voice + ",asplit=2[voice][sc]")
-        graph.append(f"[1:a]aresample=48000,volume={vol:.3f},atrim=0:{out_dur:.3f},"
+        graph.append(f"[{music_idx}:a]aresample=48000,volume={vol:.3f},atrim=0:{out_dur:.3f},"
                      f"afade=t=out:st={max(0.0, out_dur - 1.0):.2f}:d=1[mus]")
         graph.append("[mus][sc]sidechaincompress=threshold=0.03:ratio=6:attack=15:release=350[duck]")
         graph.append("[voice][duck]amix=inputs=2:duration=first:normalize=0[aout]")

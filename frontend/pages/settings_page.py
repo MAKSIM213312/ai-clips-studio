@@ -128,6 +128,7 @@ class SettingsPage(Page):
         f.addRow("Качество (CRF, меньше — лучше)", self.crf)
         f.addRow("Скорость кодирования", self.enc)
         ed.lay.addLayout(f)
+        ed.lay.addWidget(button("Баннер на видео…", "", "editor", self.edit_banner))
         ed.lay.addWidget(muted("Пресет задаёт свой стиль зума, цвета и анимации; галочки — общие значения."))
         grid.addWidget(ed, 1, 0)
 
@@ -219,6 +220,11 @@ class SettingsPage(Page):
             else:
                 self.app.toast(f"Ключ работает, модель доступна: {name}", "success")
         run_bg(check, done)
+
+    def edit_banner(self):
+        from frontend.banner_dialog import BannerDialog  # noqa: WPS433
+        if BannerDialog(self).exec():
+            self.app.toast("Баннер сохранён", "success")
 
     def clean(self):
         freed = cleanup_temp(force=True)

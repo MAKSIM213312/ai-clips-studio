@@ -224,6 +224,7 @@ def render_one(clip_id: int, ctx: JobContext, p0: float = 0.0, p1: float = 1.0, 
         res = render_clip(src=Path(v["path"]), info=media_info(v), start=c["start"], end=c["end"], words_abs=words,
                           keywords=c.get("keywords") or [], out_path=out, options=clip_opts,
                           base=settings.section("editor"), sub_style=settings.section("subtitles"), clip_id=clip_id,
+                          banner_cfg=settings.section("banner"),
                           progress=lambda p: ctx.progress(p0 + (p1 - p0) * p, label), cancel=ctx.cancel)
     except CancelledError:
         db.update_clip(clip_id, status="pending" if not old else "rendered")

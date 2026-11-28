@@ -21,6 +21,7 @@ TOGGLES = [
     ("color_grade", "Цветокоррекция"),
     ("transitions", "Плавные затухания"),
     ("music", "Фоновая музыка"),
+    ("banner", "Баннер (логотип / надпись)"),
 ]
 
 
@@ -77,6 +78,7 @@ class EditorPage(Page):
             cb = QCheckBox(label)
             self.toggles[key] = cb
             ec.lay.addWidget(cb)
+        ec.lay.addWidget(button("Настроить баннер…", "", "editor", self.edit_banner))
         mrow = QHBoxLayout()
         mrow.addWidget(muted("Громкость музыки", False))
         self.music_vol = QSlider(Qt.Horizontal)
@@ -146,6 +148,13 @@ class EditorPage(Page):
         self.clip.blockSignals(False)
         self.load()
 
+    def edit_banner(self):
+        from frontend.banner_dialog import BannerDialog  # noqa: WPS433
+        if BannerDialog(self).exec():
+            self.app.toast("Баннер сохранён. Отметьте «Баннер» и нажмите «Сохранить и перемонтировать»", "success")
+            if self.current and "banner" not in (self.current.get("options") or {}):
+                self.toggles["banner"].setChecked(bool(settings.get("banner", "enabled")))
+
     def _len(self):
         self.len_label.setText(f"Длительность: {self.end.value() - self.start.value():.1f} с "
                                f"({fmt_time(self.start.value())}–{fmt_time(self.end.value())})")
@@ -168,7 +177,7 @@ class EditorPage(Page):
         ed = settings.section("editor")
         pr = PRESETS.get(c.get("preset") or "dynamic", {})
         for key, cb in self.toggles.items():
-            default = pr.get(key, ed.get(key, False))
+            default = settings.get("banner", "enabled") if key == "banner" else pr.get(key, ed.get(key, False))
             cb.setChecked(bool(opts.get(key, default)))
         self.music_vol.setValue(int(float(opts.get("music_volume", ed.get("music_volume", 0.1))) * 100))
         self.title.setText(c.get("title") or "")

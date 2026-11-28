@@ -53,8 +53,20 @@ def group_words(words: list[dict], per_line: int, max_chars: int = 22, max_gap: 
     return groups
 
 
+def banner_window(banner: dict, duration: float) -> tuple[float, float]:
+    """Когда показывать баннер: (начало, конец) в секундах клипа."""
+    n = max(0.5, float(banner.get("seconds", 5)))
+    mode = banner.get("show", "always")
+    if mode == "start":
+        return 0.0, min(duration, n)
+    if mode == "end":
+        return max(0.0, duration - n), duration
+    return 0.0, duration
+
+
 def build_ass(words: list[dict], out_path: str | Path, style: dict, keywords: list[str] | None = None,
-              clip_duration: float | None = None) -> Path:
+              clip_duration: float | None = None, banner: dict | None = None,
+              banner_y: float | None = None) -> Path:
     """words — слова с таймингом относительно начала клипа: [{w, s, e}]."""
     kw_norm = set()
     for k in keywords or []:
@@ -75,6 +87,13 @@ def build_ass(words: list[dict], out_path: str | Path, style: dict, keywords: li
     anim = style.get("animation", "pop")
     per_line = int(style.get("words_per_line", 3))
     pos_y = int(H * float(style.get("position", 0.68)))
+    banner_style = ""
+    if banner and banner.get("text", "").strip():
+        box_alpha = int(round(255 * (1 - float(banner.get("box_opacity", 0.85)))))
+        banner_style = (f"Style: Banner,{font},{int(banner.get('text_size', 58))},"
+                        f"{_ass_color(banner.get('text_color', '#FFFFFF'))},&H00FFFFFF,"
+                        f"{_ass_color(banner.get('box_color', '#7C5CFF'), box_alpha)},&H00000000,"
+                        f"-1,0,0,0,100,100,0,0,3,18,0,5,60,60,0,1\n")
 
     header = f"""[Script Info]
 ScriptType: v4.00+
@@ -86,12 +105,18 @@ ScaledBorderAndShadow: yes
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
 Style: Main,{font},{size},{primary},{primary},{outline_c},&H96000000,{bold},0,0,0,100,100,1,0,1,{outline},2,5,60,60,0,1
-
+{banner_style}
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 """
     lines = []
-    groups = group_words(words, per_line)
+    if banner and banner.get("text", "").strip() and clip_duration:
+        a, b = banner_window(banner, clip_duration)
+        y = int(H * float(banner_y if banner_y is not None else banner.get("position", 0.12)))
+        fade = "" if banner.get("show") == "always" else r"\fad(250,250)"
+        text = _escape(banner["text"].strip())
+        lines.append(f"Dialogue: 1,{_ts(a)},{_ts(b)},Banner,,0,0,0,,{{\\pos({W // 2},{y}){fade}}}{text}")
+    groups = group_words(words, per_line) if words else []
     for gi, g in enumerate(groups):
         g_start = g[0]["s"]
         nxt = groups[gi + 1][0]["s"] if gi + 1 < len(groups) else None

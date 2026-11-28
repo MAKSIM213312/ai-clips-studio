@@ -68,6 +68,20 @@ DEFAULTS: dict[str, Any] = {
         "position": 0.68,              # доля высоты кадра (0 — верх, 1 — низ)
         "animation": "pop",            # pop | fade | none
     },
+    "banner": {
+        "enabled": False,
+        "image": "",                   # путь к картинке (PNG с прозрачностью — лучше всего)
+        "image_width": 0.45,           # ширина картинки — доля ширины кадра
+        "text": "",                    # текстовая плашка
+        "text_size": 58,
+        "text_color": "#FFFFFF",
+        "box_color": "#7C5CFF",
+        "box_opacity": 0.85,
+        "position": 0.12,              # высота: 0 — верх, 1 — низ
+        "opacity": 1.0,
+        "show": "always",              # always | start | end
+        "seconds": 5,
+    },
     "tiktok": {
         "client_key": "",
         "redirect_port": 8765,
