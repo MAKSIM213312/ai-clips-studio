@@ -8,7 +8,7 @@ binaries = [
     ("tools/ffmpeg/bin/ffprobe.exe", "tools/ffmpeg/bin"),
 ]
 hiddenimports = ["keyring.backends.Windows"]
-for pkg in ("faster_whisper", "ctranslate2", "av", "tokenizers", "onnxruntime"):
+for pkg in ("faster_whisper", "ctranslate2", "av", "tokenizers", "onnxruntime", "deno", "yt_dlp_ejs"):
     d, b, h = collect_all(pkg)
     datas += d
     binaries += b

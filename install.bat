@@ -34,6 +34,8 @@ if not exist ".venv\Scripts\python.exe" (
 echo [2/4] Устанавливаю библиотеки (5-10 минут)...
 ".venv\Scripts\python.exe" -m pip install --upgrade pip >nul
 ".venv\Scripts\python.exe" -m pip install -r requirements.txt || (echo [X] Ошибка установки библиотек & pause & exit /b 1)
+rem загрузчик видео обновляем всегда — YouTube часто меняет сайт
+".venv\Scripts\python.exe" -m pip install --upgrade "yt-dlp[default]" deno >nul
 
 rem ---------- 3. FFmpeg ----------
 if exist "tools\ffmpeg\bin\ffmpeg.exe" (

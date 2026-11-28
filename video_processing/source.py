@@ -83,6 +83,41 @@ def url_info(url: str) -> dict:
             "filesize": info.get("filesize") or info.get("filesize_approx") or 0}
 
 
+def _js_runtime() -> dict:
+    """YouTube требует JavaScript-движок (Deno) — берём установленный через pip, если есть."""
+    try:
+        import deno  # noqa: WPS433
+        path = deno.find_deno_bin()
+        if path and Path(path).exists():
+            return {"js_runtimes": {"deno": {"path": str(path)}}}
+    except Exception:
+        log.warning("Deno не найден — скачивание с YouTube может не работать", exc_info=True)
+    return {}
+
+
+def _explain(msg: str) -> str:
+    """Понятное объяснение частых ошибок скачивания."""
+    low = msg.lower()
+    if "drm" in low:
+        return "Видео защищено DRM — такое скачивание не поддерживается."
+    if "not a bot" in low or "confirm you" in low:
+        return ("YouTube временно заблокировал автоматическое скачивание («подтвердите, что вы не робот»). "
+                "Попробуйте позже или скачайте видео обычным способом и добавьте его как файл.")
+    if "private" in low or "members-only" in low or "sign in" in low or "login" in low or "age" in low:
+        return "Видео закрыто, только для подписчиков или с ограничением по возрасту — добавьте его как файл."
+    if "unavailable" in low or "removed" in low:
+        return "Видео недоступно (удалено или заблокировано в вашей стране)."
+    if "live" in low and "stream" in low:
+        return "Это прямой эфир — дождитесь окончания трансляции."
+    if any(k in low for k in ("signature", "n challenge", "nsig", "javascript", "js runtime", "only images",
+                              "format is not available", "http error 403")):
+        return ("YouTube изменил сайт, а загрузчик устарел. Закройте программу и запустите install.bat ещё раз — "
+                "он обновит загрузчик. Если не поможет — добавьте видео как файл.")
+    if "timed out" in low or "connection" in low or "network" in low:
+        return "Проблема с интернетом — проверьте подключение и нажмите «Обработать заново»."
+    return f"Подробности: {msg[:300]}"
+
+
 def download_url(url: str, video_id: int, progress: Callable[[float], None] | None = None,
                  cancel: threading.Event | None = None) -> tuple[Path, dict]:
     try:
@@ -115,18 +150,25 @@ def download_url(url: str, video_id: int, progress: Callable[[float], None] | No
     ff = find_tool("ffmpeg")
     if ff:
         opts["ffmpeg_location"] = str(Path(ff).parent)
+    opts.update(_js_runtime())
     try:
-        with yt_dlp.YoutubeDL(opts) as ydl:
-            info = ydl.extract_info(url, download=True)
+        try:
+            with yt_dlp.YoutubeDL(opts) as ydl:
+                info = ydl.extract_info(url, download=True)
+        except CancelledError:
+            raise
+        except Exception as e:
+            if "format is not available" not in str(e):
+                raise
+            log.warning("Нужный формат недоступен, пробую лучший доступный: %s", e)
+            opts["format"] = "b/bv*+ba"
+            with yt_dlp.YoutubeDL(opts) as ydl:
+                info = ydl.extract_info(url, download=True)
     except CancelledError:
         raise
     except Exception as e:  # yt_dlp.utils.DownloadError и др.
-        msg = str(e)
-        if "DRM" in msg:
-            msg = "Видео защищено DRM — скачивание невозможно и не поддерживается."
-        elif "Private" in msg or "Sign in" in msg or "login" in msg.lower():
-            msg = "Видео закрыто или требует входа — используйте открытое видео или загрузите файл."
-        raise SourceError(f"Не удалось получить видео по ссылке: {msg[:400]}") from e
+        log.error("Ошибка скачивания %s: %s", url, e)
+        raise SourceError(f"Не удалось получить видео по ссылке. {_explain(str(e))}") from e
     files = sorted(out_dir.glob("source.*"), key=lambda p: p.stat().st_size, reverse=True)
     files = [f for f in files if f.suffix.lower() in SUPPORTED_EXT]
     if not files:
