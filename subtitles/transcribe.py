@@ -44,11 +44,55 @@ def load_model(name: str, device_pref: str = "auto"):
         return _model_cache[key]
 
 
+class TranscribeError(RuntimeError):
+    pass
+
+
+def _explain(e: Exception) -> str:
+    msg = str(e)
+    low = msg.lower()
+    if any(k in low for k in ("huggingface", "connection", "timed out", "resolve", "max retries", "ssl")):
+        return ("Не удалось скачать модель распознавания речи (сайт huggingface.co). Проверьте интернет; "
+                "если включён VPN — попробуйте без него или наоборот. Затем нажмите «Обработать заново».")
+    if "no space" in low or "errno 28" in low:
+        return "Не хватает места на диске для модели распознавания речи."
+    if "memory" in low or "bad_alloc" in low:
+        return ("Не хватает оперативной памяти. В Настройках → Whisper выберите модель поменьше "
+                "(base или tiny) и нажмите «Обработать заново».")
+    return f"Ошибка распознавания речи: {msg[:400]}"
+
+
 def transcribe(media: str | Path, out_json: str | Path, *, model: str = "small", device: str = "auto",
                language: str = "auto", duration: float = 0.0,
                progress: Callable[[float], None] | None = None,
                cancel: threading.Event | None = None) -> dict:
-    """Возвращает {"language": "ru", "segments": [{start,end,text,words:[{w,s,e,p}]}]}"""
+    """Возвращает {"language": "ru", "segments": [{start,end,text,words:[{w,s,e,p}]}]}
+
+    Если видеокарта NVIDIA есть, но нужные библиотеки CUDA не установлены (частая ситуация на Windows),
+    автоматически повторяем на процессоре.
+    """
+    try:
+        return _transcribe(media, out_json, model, device, language, duration, progress, cancel)
+    except CancelledError:
+        raise
+    except Exception as e:
+        used, _ = _device(device)
+        if used == "cuda":
+            log.warning("Распознавание на видеокарте не удалось (%s) — повторяю на процессоре", e)
+            with _lock:
+                _model_cache.clear()
+            try:
+                return _transcribe(media, out_json, model, "cpu", language, duration, progress, cancel)
+            except CancelledError:
+                raise
+            except Exception as e2:
+                log.exception("Распознавание на процессоре тоже не удалось")
+                raise TranscribeError(_explain(e2)) from e2
+        log.exception("Ошибка распознавания речи")
+        raise TranscribeError(_explain(e)) from e
+
+
+def _transcribe(media, out_json, model, device, language, duration, progress, cancel) -> dict:
     wm = load_model(model, device)
     segments_iter, info = wm.transcribe(
         str(media),

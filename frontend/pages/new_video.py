@@ -137,6 +137,7 @@ class NewVideoPage(Page):
         self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.table.setShowGrid(False)
         self.table.setMinimumHeight(280)
+        self.table.cellClicked.connect(self._cell_clicked)
         t.lay.addWidget(self.table)
         self.body.addWidget(t)
         self._sig = None
@@ -202,6 +203,8 @@ class NewVideoPage(Page):
             st = STATUS_RU.get(v["status"], v["status"])
             if v["status"] == "done":
                 st += f" · клипов: {n_clips}"
+            if v["status"] == "error":
+                st += " (нажмите — подробности)"
             it = QTableWidgetItem(st)
             color = {"done": theme.OK, "error": theme.ERR, "cancelled": theme.MUTED}.get(v["status"], theme.ACCENT2)
             it.setForeground(QColor(color))
@@ -235,6 +238,17 @@ class NewVideoPage(Page):
             self.table.setRowHeight(i, 46)
             if v.get("error"):
                 self.table.item(i, 0).setToolTip(v["error"])
+
+    def _cell_clicked(self, row: int, col: int):
+        rows = db.query("SELECT id, error, title, status FROM videos ORDER BY id DESC LIMIT 200")
+        if row < len(rows) and rows[row]["status"] == "error" and rows[row].get("error"):
+            box = QMessageBox(self)
+            box.setWindowTitle("Ошибка обработки")
+            box.setIcon(QMessageBox.Warning)
+            box.setText(rows[row]["error"])
+            box.setTextInteractionFlags(Qt.TextSelectableByMouse)
+            box.setInformativeText("Текст можно выделить и скопировать. Подробный журнал: Настройки → Логи.")
+            box.exec()
 
     def _retry(self, vid: int):
         db.update_video(vid, status="queued", error=None)
