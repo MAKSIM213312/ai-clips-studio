@@ -68,9 +68,9 @@ class SettingsPage(Page):
         f.addRow("Мин. оценка клипа", self.min_score)
         f.addRow("Язык заголовков", self.content_lang)
         ai.lay.addLayout(f)
-        ai.lay.addWidget(muted("Ключ: console.anthropic.com → API Keys → Create Key. Оплата по факту, анализ "
-                               "часового видео обычно стоит несколько центов. Ключ хранится в защищённом "
-                               "хранилище Windows."))
+        ai.lay.addWidget(muted("Ключ: console.anthropic.com → API Keys → Create Key. Оплата по факту. Примерно за "
+                               "1 час видео: Opus ≈ $0.3–0.6, Sonnet ≈ $0.15–0.3, Haiku ≈ $0.01–0.03. Ключ хранится "
+                               "в защищённом хранилище Windows."))
         grid.addWidget(ai, 0, 0)
 
         # ---------- Whisper ----------
