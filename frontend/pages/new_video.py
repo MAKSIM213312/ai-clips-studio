@@ -4,7 +4,8 @@ from pathlib import Path
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor
-from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QFileDialog, QFrame, QHBoxLayout,
+from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QFileDialog, QFrame, QGridLayout,
+                               QHBoxLayout,
                                QHeaderView, QLabel, QLineEdit, QMessageBox, QProgressBar, QSpinBox, QTableWidget,
                                QTableWidgetItem, QVBoxLayout, QWidget)
 
@@ -94,8 +95,9 @@ class NewVideoPage(Page):
 
         o = Card()
         o.lay.addWidget(h2("Параметры нарезки"))
-        orow = QHBoxLayout()
-        orow.setSpacing(18)
+        orow = QGridLayout()
+        orow.setHorizontalSpacing(18)
+        orow.setVerticalSpacing(10)
         self.dur = QComboBox()
         for d in (15, 30, 42, 60):
             self.dur.addItem(f"до {d} сек" + (" (основной)" if d == 42 else ""), d)
@@ -108,15 +110,23 @@ class NewVideoPage(Page):
         for k, p in PRESETS.items():
             self.preset.addItem(p["name"], k)
             self.preset.setItemData(self.preset.count() - 1, p["description"], Qt.ToolTipRole)
+        self.dub = QComboBox()
+        self.dub.addItem("Оригинал", "off")
+        self.dub.addItem("English: озвучка + субтитры", "voice")
+        self.dub.addItem("English: только субтитры", "subs")
+        self.dub.setToolTip("Для YouTube США: перевод на английский. Озвучка — через ElevenLabs (ключ в Настройках)")
         self.auto_queue = QCheckBox("Сразу в очередь автопубликации")
-        for label, w in (("Длительность", self.dur), ("Макс. клипов", self.max_clips), ("Язык речи", self.lang),
-                         ("Пресет монтажа", self.preset)):
+        fields = (("Длительность", self.dur), ("Макс. клипов", self.max_clips), ("Язык речи", self.lang),
+                  ("Пресет монтажа", self.preset), ("Язык ролика", self.dub))
+        for n, (label, w) in enumerate(fields):
             col = QVBoxLayout()
             col.addWidget(muted(label, False))
             col.addWidget(w)
-            orow.addLayout(col)
-        orow.addWidget(self.auto_queue, 0, Qt.AlignBottom)
-        orow.addStretch(1)
+            orow.addLayout(col, n // 3, n % 3)
+        n = len(fields)
+        orow.addWidget(self.auto_queue, n // 3, n % 3, Qt.AlignBottom)
+        for i in range(3):
+            orow.setColumnStretch(i, 1)
         o.lay.addLayout(orow)
         self.body.addWidget(o)
 
@@ -154,9 +164,21 @@ class NewVideoPage(Page):
     def _options(self) -> dict:
         return {"duration": self.dur.currentData(), "max_clips": self.max_clips.value(),
                 "language": self.lang.currentData(), "preset": self.preset.currentData(),
-                "auto_queue": self.auto_queue.isChecked(), "auto_render": True}
+                "auto_queue": self.auto_queue.isChecked(), "auto_render": True, "dub": self.dub.currentData()}
+
+    def _check_dub(self) -> bool:
+        from app.config import get_secret  # noqa: WPS433
+        if self.dub.currentData() == "voice" and not get_secret("elevenlabs_api_key"):
+            self.app.toast("Для английской озвучки добавьте ключ ElevenLabs: Настройки → Озвучка", "warning")
+            return False
+        if self.dub.currentData() != "off" and not get_secret("anthropic_api_key"):
+            self.app.toast("Для перевода нужен ключ Claude: Настройки → AI", "warning")
+            return False
+        return True
 
     def add_url(self):
+        if not self._check_dub():
+            return
         url = self.url.text().strip()
         if not is_url(url):
             self.app.toast("Вставьте ссылку, начинающуюся с http:// или https://", "warning")
@@ -167,6 +189,8 @@ class NewVideoPage(Page):
         self.refresh(force=True)
 
     def add_files(self, files):
+        if not self._check_dub():
+            return
         added = 0
         for f in files:
             if Path(f).suffix.lower() not in SUPPORTED_EXT:

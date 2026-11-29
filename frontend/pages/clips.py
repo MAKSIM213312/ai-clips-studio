@@ -163,9 +163,27 @@ class ClipsPage(Page):
         self.app.toast("Отмечено: выложен в TikTok" if value else "Отметка снята", "success")
         self.reload()
 
+    def copy_youtube(self, c: dict, part: str):
+        fresh = db.get("clips", c["id"]) or c
+        if part == "title":
+            text = (fresh.get("title") or "").strip()[:95]
+            if "#shorts" not in text.lower() and len(text) < 88:
+                text += " #shorts"
+        else:
+            tags = " ".join("#" + t for t in (fresh.get("hashtags") or []))
+            text = f"{fresh.get('description') or ''}\n\n{tags} #shorts".strip()
+        QGuiApplication.clipboard().setText(text)
+        self.app.toast("Скопировано — вставьте в YouTube Studio сочетанием Ctrl+V", "success")
+
     def queue_menu(self, c: dict, anchor):
         m = QMenu(self)
-        m.addAction("📋  Копировать подпись").triggered.connect(lambda: self.copy_caption(c))
+        yt = m.addMenu("▶  YouTube")
+        yt.addAction("Копировать название").triggered.connect(lambda: self.copy_youtube(c, "title"))
+        yt.addAction("Копировать описание").triggered.connect(lambda: self.copy_youtube(c, "desc"))
+        yt.addAction("Открыть YouTube Studio").triggered.connect(
+            lambda: QDesktopServices.openUrl(QUrl("https://studio.youtube.com")))
+        m.addSeparator()
+        m.addAction("📋  Копировать подпись (TikTok)").triggered.connect(lambda: self.copy_caption(c))
         m.addAction("📁  Показать файл в папке").triggered.connect(lambda: reveal(c["path"]))
         m.addAction("🌐  Открыть TikTok Studio").triggered.connect(self.open_studio)
         m.addSeparator()

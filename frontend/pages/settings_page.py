@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QFormLayout, QGridLayout, QHBoxLayout, QLineEdit,
-                               QSpinBox)
+                               QSizePolicy, QSpinBox)
 
 from app.config import get_secret, secure_storage_available, set_secret, settings
 from app.paths import DATA_DIR, LOGS_DIR
@@ -166,6 +166,7 @@ class SettingsPage(Page):
         f.addRow("Удалять исходники через (0 — никогда)", self.orig_days)
         st.lay.addLayout(f)
         self.disk = muted("")
+        self.disk.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         st.lay.addWidget(self.disk)
         r = QHBoxLayout()
         r.addWidget(button("Очистить временные файлы", "", "trash", self.clean))
@@ -178,9 +179,36 @@ class SettingsPage(Page):
         cm = Card()
         cm.lay.addWidget(h2("Компоненты"))
         self.comp = muted("")
+        self.comp.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)  # длинный путь не растягивает страницу
         cm.lay.addWidget(self.comp)
         cm.lay.addWidget(button("Проверить FFmpeg", "", "refresh", self.check_ffmpeg))
         grid.addWidget(cm, 2, 1)
+
+        # ---------- Озвучка ----------
+        dbc = Card()
+        dbc.lay.addWidget(h2("Озвучка на английском (ElevenLabs)"))
+        f = QFormLayout()
+        self.el_key = QLineEdit()
+        self.el_key.setEchoMode(QLineEdit.Password)
+        self.el_key.setPlaceholderText("(сохранён)" if get_secret("elevenlabs_api_key") else "ключ ElevenLabs")
+        krow2 = QHBoxLayout()
+        krow2.addWidget(self.el_key, 1)
+        krow2.addWidget(button("Загрузить голоса", "", None, self.load_voices))
+        self.voice = QComboBox()
+        self.voice.addItem(s.get("dub", "voice_name") or "Adam", s.get("dub", "voice_id"))
+        self.tts_model = combo([("eleven_multilingual_v2", "Multilingual v2 — лучшее качество"),
+                                ("eleven_flash_v2_5", "Flash v2.5 — быстрее и дешевле")], s.get("dub", "tts_model"))
+        self.orig_vol = spin(0, 60, int(float(s.get("dub", "original_volume")) * 100), " %")
+        f.addRow("Ключ API", krow2)
+        f.addRow("Голос", self.voice)
+        f.addRow("Модель", self.tts_model)
+        f.addRow("Оригинальный звук под озвучкой", self.orig_vol)
+        dbc.lay.addLayout(f)
+        dbc.lay.addWidget(muted("Ключ: elevenlabs.io → регистрация → тариф (Starter ≈ $5/мес) → внизу слева профиль → "
+                                "API Keys → Create. Один клип ≈ 400–600 символов. Используются стандартные голоса "
+                                "из библиотеки ElevenLabs — голос автора видео не копируется."))
+        dbc.lay.addStretch(1)
+        grid.addWidget(dbc, 3, 0, 1, 2)
 
         # ---------- Обновления ----------
         up = Card()
@@ -200,11 +228,15 @@ class SettingsPage(Page):
                                "repositories → ai-clips-studio → Permissions: Contents — Read-only → Generate. "
                                "Если репозиторий открытый (public), ключ не нужен."))
         up.lay.addStretch(1)
-        grid.addWidget(up, 3, 0, 1, 2)
+        grid.addWidget(up, 4, 0, 1, 2)
         for card in (ai, wh, ed, tt, st, cm):
             card.lay.addStretch(1)
         self.body.addLayout(grid)
         self.body.addStretch(1)
+        # длинные пункты выпадающих списков не должны растягивать страницу на узком экране
+        for cb in self.findChildren(QComboBox):
+            cb.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+            cb.setMinimumContentsLength(12)
 
     def on_show(self):
         from app.updater import local_version  # noqa: WPS433
@@ -226,6 +258,26 @@ class SettingsPage(Page):
                                                             f"полную сборку FFmpeg (install.bat)" if miss else "") +
                               f"\n{'✅' if secure_storage_available() else '⚠'} Защищённое хранилище ключей")
         run_bg(ffmpeg_capabilities, done)
+
+    def load_voices(self):
+        if self.el_key.text().strip():
+            set_secret("elevenlabs_api_key", self.el_key.text().strip())
+            self.el_key.clear()
+            self.el_key.setPlaceholderText("(сохранён)")
+        from video_processing.dub import list_voices  # noqa: WPS433
+
+        def done(voices, err):
+            if err:
+                self.app.toast(f"ElevenLabs: {err}", "error")
+                return
+            cur = self.voice.currentData()
+            self.voice.clear()
+            for v in voices:
+                self.voice.addItem(f"{v['name']}" + (f" — {v['desc']}" if v["desc"] else ""), v["id"])
+            self.voice.setCurrentIndex(max(0, self.voice.findData(cur)))
+            self.app.toast(f"Ключ работает, голосов: {len(voices)}. Выберите голос и нажмите «Сохранить всё»",
+                           "success")
+        run_bg(list_voices, done)
 
     def check_update(self):
         from app.updater import can_self_update, latest, local_version  # noqa: WPS433
@@ -305,6 +357,14 @@ class SettingsPage(Page):
         }
         for key, cb in self.ed_checks.items():
             vals[("editor", key)] = cb.isChecked()
+        if self.el_key.text().strip():
+            set_secret("elevenlabs_api_key", self.el_key.text().strip())
+            self.el_key.clear()
+            self.el_key.setPlaceholderText("(сохранён)")
+        vals[("dub", "voice_id")] = self.voice.currentData()
+        vals[("dub", "voice_name")] = self.voice.currentText().split(" — ")[0]
+        vals[("dub", "tts_model")] = self.tts_model.currentData()
+        vals[("dub", "original_volume")] = self.orig_vol.value() / 100
         for (sec, k), v in vals.items():
             s.set(sec, k, v)
         s.save()

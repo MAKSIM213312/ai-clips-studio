@@ -250,14 +250,14 @@ def _clean_tags(tags: list[str]) -> list[str]:
 
 
 def analyze(transcript: dict, *, title: str, target: int, max_clips: int, min_score: int,
-            energy: list[float] | None, use_ai: bool, video_duration: float,
+            energy: list[float] | None, use_ai: bool, video_duration: float, lang_override: str | None = None,
             progress: Callable[[float], None] | None = None, cancel: threading.Event | None = None) -> tuple[list[ClipIdea], str]:
     """Возвращает (список клипов, режим: 'claude' | 'heuristic')."""
     sents = build_sentences(transcript, energy)
     if not sents:
         raise AnalysisError("В видео не найдено речи — нечего анализировать. "
                             "Проверьте звук или выберите другой язык распознавания.")
-    lang = settings.get("ai", "content_language")
+    lang = lang_override or settings.get("ai", "content_language")
     if lang in ("", "auto"):
         lang = transcript.get("language", "ru")
     if progress:

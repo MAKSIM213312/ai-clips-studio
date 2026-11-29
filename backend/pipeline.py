@@ -163,6 +163,7 @@ def run_analysis(vid: int, ctx: JobContext, energy=None, transcript=None) -> Non
     ideas, mode = analyze(tr, title=v["title"], target=target, max_clips=max_clips,
                           min_score=int(settings.get("ai", "min_score")), energy=energy,
                           use_ai=settings.get("ai", "provider") == "claude", video_duration=v["duration"],
+                          lang_override=(settings.get("dub", "target") or "en") if opts.get("dub", "off") != "off" else None,
                           cancel=ctx.cancel)
     # удаляем старые неопубликованные клипы этого видео
     for c in db.clips_for_video(vid):
@@ -202,6 +203,14 @@ def render_all(vid: int, ctx: JobContext, p0: float, p1: float) -> None:
             db.update_clip(c["id"], status="failed", error=str(e)[:800])
 
 
+def dub_mode_for(clip: dict, video: dict) -> str:
+    """'off' | 'voice' (озвучка на английском) | 'subs' (английские субтитры)."""
+    m = (clip.get("options") or {}).get("dub")
+    if m is None:
+        m = (video.get("options") or {}).get("dub", "off")
+    return m or "off"
+
+
 def render_one(clip_id: int, ctx: JobContext, p0: float = 0.0, p1: float = 1.0, label: str = "Монтаж клипа") -> None:
     c = db.get("clips", clip_id)
     v = db.get("videos", c["video_id"])
@@ -219,15 +228,30 @@ def render_one(clip_id: int, ctx: JobContext, p0: float = 0.0, p1: float = 1.0, 
     clip_opts["preset"] = c.get("preset") or settings.get("clips", "preset")
     ctx.progress(p0, label)
     res = None
+    dub_mode = dub_mode_for(c, v)
+    dub_audio = None
     try:
+        if dub_mode in ("voice", "subs"):
+            from video_processing.dub import build as build_dub  # noqa: WPS433
+            orig_words = words_between(tr, c["start"], c["end"])  # перевод — с распознанного оригинала
+            dub_audio, words = build_dub(dub_mode, words_abs=orig_words, start=c["start"], end=c["end"],
+                                         work=out_dir / f"dub_{clip_id:05d}", title=c.get("title") or v["title"],
+                                         cancel=ctx.cancel,
+                                         progress=lambda p: ctx.progress(p0 + (p1 - p0) * 0.3 * p,
+                                                                         "Перевод и озвучка…"))
+            p0 = p0 + (p1 - p0) * 0.3
         from video_processing.render import render_clip  # noqa: WPS433
         res = render_clip(src=Path(v["path"]), info=media_info(v), start=c["start"], end=c["end"], words_abs=words,
+                          dub_audio=dub_audio, orig_volume=float(settings.get("dub", "original_volume")),
                           keywords=c.get("keywords") or [], out_path=out, options=clip_opts,
                           base=settings.section("editor"), sub_style=settings.section("subtitles"), clip_id=clip_id,
                           banner_cfg=settings.section("banner"),
                           progress=lambda p: ctx.progress(p0 + (p1 - p0) * p, label), cancel=ctx.cancel)
     except CancelledError:
         db.update_clip(clip_id, status="pending" if not old else "rendered")
+        raise
+    except Exception as e:
+        db.update_clip(clip_id, status="failed", error=str(e)[:800])
         raise
     if old and old != str(out):
         Path(old).unlink(missing_ok=True)

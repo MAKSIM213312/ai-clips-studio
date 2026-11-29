@@ -117,6 +117,7 @@ def file_hash(path: Path) -> str:
 def render_clip(*, src: Path, info: MediaInfo, start: float, end: float, words_abs: list[dict],
                 keywords: list[str], out_path: Path, options: dict, sub_style: dict, clip_id: int,
                 base: dict | None = None, banner_cfg: dict | None = None,
+                dub_audio: Path | None = None, orig_volume: float = 0.12,
                 progress: Callable[[float], None] | None = None,
                 cancel: threading.Event | None = None) -> dict:
     """Рендерит клип. words_abs — слова с абсолютным временем исходного видео.
@@ -264,9 +265,20 @@ def render_clip(*, src: Path, info: MediaInfo, start: float, end: float, words_a
     post.append("format=yuv420p")
     graph.append(cur + ",".join(post) + "[vout]")
 
-    # 5. звук
-    if info.has_audio:
-        a = ["[0:a]aresample=48000"]
+    # 5. звук (с озвучкой: оригинал тихим фоном + новая дорожка)
+    src_a = "[0:a]aresample=48000"
+    if dub_audio is not None:
+        dub_idx = inputs.count("-i")
+        inputs += ["-i", str(dub_audio)]
+        if info.has_audio:
+            graph.append(f"[0:a]aresample=48000,volume={orig_volume:.3f}[orig]")
+            graph.append(f"[{dub_idx}:a]aresample=48000,apad[dubp]")
+            graph.append("[orig][dubp]amix=inputs=2:duration=first:normalize=0[amixed]")
+            src_a = "[amixed]anull"
+        else:
+            src_a = f"[{dub_idx}:a]aresample=48000"
+    if info.has_audio or dub_audio is not None:
+        a = [src_a]
         if multi:
             a.append(f"aselect='{sel}',asetpts=N/SR/TB")
         if opt.get("enhance_audio", True):

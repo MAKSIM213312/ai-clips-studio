@@ -83,6 +83,14 @@ DEFAULTS: dict[str, Any] = {
         "show": "always",              # always | start | end
         "seconds": 5,
     },
+    "dub": {
+        "target": "en",                # язык перевода
+        "voice_id": "pNInz6obpgDQGcFmaJgB",   # голос ElevenLabs (по умолчанию «Adam»)
+        "voice_name": "Adam",
+        "tts_model": "eleven_multilingual_v2",
+        "original_volume": 0.12,       # громкость оригинального звука под озвучкой
+        "max_speedup": 1.3,            # насколько можно ускорять фразу, чтобы влезла по времени
+    },
     "tiktok": {
         "client_key": "",
         "redirect_port": 8765,
@@ -188,6 +196,7 @@ _ENV_MAP = {
     "anthropic_api_key": "ANTHROPIC_API_KEY",
     "tiktok_client_secret": "TIKTOK_CLIENT_SECRET",
     "tiktok_client_key": "TIKTOK_CLIENT_KEY",
+    "elevenlabs_api_key": "ELEVENLABS_API_KEY",
 }
 
 

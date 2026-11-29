@@ -68,6 +68,11 @@ class EditorPage(Page):
         for k, p in PRESETS.items():
             self.preset.addItem(p["name"], k)
         f.addRow("Пресет", self.preset)
+        self.dub = QComboBox()
+        self.dub.addItem("Оригинал", "off")
+        self.dub.addItem("English: озвучка + субтитры", "voice")
+        self.dub.addItem("English: только субтитры", "subs")
+        f.addRow("Язык ролика", self.dub)
         tc.lay.addLayout(f)
         right.addWidget(tc)
 
@@ -174,6 +179,8 @@ class EditorPage(Page):
         self.end.setValue(c["end"])
         self.preset.setCurrentIndex(max(0, self.preset.findData(c.get("preset") or settings.get("clips", "preset"))))
         opts = c.get("options") or {}
+        from backend.pipeline import dub_mode_for  # noqa: WPS433
+        self.dub.setCurrentIndex(max(0, self.dub.findData(dub_mode_for(c, v))))
         ed = settings.section("editor")
         pr = PRESETS.get(c.get("preset") or "dynamic", {})
         for key, cb in self.toggles.items():
@@ -229,6 +236,7 @@ class EditorPage(Page):
         for key, cb in self.toggles.items():
             opts[key] = cb.isChecked()
         opts["music_volume"] = self.music_vol.value() / 100
+        opts["dub"] = self.dub.currentData()
         tags = [t.lstrip("#") for t in self.tags.text().split() if t.strip("#")]
         changed_range = abs(self.start.value() - c["start"]) > 0.01 or abs(self.end.value() - c["end"]) > 0.01
         upd = {"start": self.start.value(), "end": self.end.value(), "preset": self.preset.currentData(),
