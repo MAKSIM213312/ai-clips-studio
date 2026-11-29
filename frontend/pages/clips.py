@@ -2,7 +2,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QUrl
+from PySide6.QtGui import QDesktopServices, QGuiApplication
 from PySide6.QtWidgets import QComboBox, QGridLayout, QHBoxLayout, QLabel, QMenu, QMessageBox, QVBoxLayout, QWidget
 
 from backend.jobs import jobs
@@ -21,7 +22,7 @@ STATUS = {"pending": ("Ожидает монтажа", theme.MUTED), "rendering"
 class ClipCard(Card):
     def __init__(self, page: "ClipsPage", c: dict):
         super().__init__()
-        self.setFixedWidth(250)
+        self.setFixedWidth(272)
         self.lay.setContentsMargins(12, 12, 12, 12)
         top = QHBoxLayout()
         top.addWidget(thumb_label(c.get("thumb"), 120, 213))
@@ -36,6 +37,10 @@ class ClipCard(Card):
         side.addWidget(muted(fmt_duration(c.get("rendered_duration") or (c["end"] - c["start"])), False))
         posts = db.query("""SELECT p.status, a.display_name, a.label FROM posts p JOIN accounts a ON a.id=p.account_id
                             WHERE p.clip_id=? AND p.status!='cancelled'""", (c["id"],))
+        if (c.get("options") or {}).get("manual_posted"):
+            ml = muted("✅ Выложен", False)
+            ml.setStyleSheet(f"color: {theme.OK};")
+            side.addWidget(ml)
         for p in posts[:3]:
             name = (p["display_name"] or p["label"])[:12]
             icon = {"published": "✅", "inbox": "📥", "failed": "⚠"}.get(p["status"], "🕒")
@@ -59,13 +64,16 @@ class ClipCard(Card):
         b_dir = button("", "", "folder", lambda: reveal(c["path"]))
         b_dir.setToolTip("Показать в папке")
         b_dir.setEnabled(bool(ready))
+        b_copy = button("", "", "copy", lambda: page.copy_caption(c))
+        b_copy.setToolTip("Копировать подпись (заголовок, описание, хештеги)")
+        b_copy.setEnabled(bool(ready))
         b_q = button("", "", "upload")
-        b_q.setToolTip("В TikTok")
+        b_q.setToolTip("TikTok: подпись, TikTok Studio, отметка «выложен»")
         b_q.setEnabled(bool(ready))
         b_q.clicked.connect(lambda: page.queue_menu(c, b_q))
         b_del = button("", "danger", "trash", lambda: page.delete(c))
         b_del.setToolTip("Удалить")
-        for b in (b_play, b_edit, b_dir, b_q, b_del):
+        for b in (b_play, b_edit, b_copy, b_dir, b_q, b_del):
             row.addWidget(b)
         self.lay.addLayout(row)
 
@@ -85,6 +93,7 @@ class ClipsPage(Page):
         self.sort.currentIndexChanged.connect(lambda *_: self.reload())
         head.actions.addWidget(self.filter)
         head.actions.addWidget(self.sort)
+        head.actions.addWidget(button("TikTok Studio", "primary", "upload", self.open_studio))
         head.actions.addWidget(button("Открыть папку", "", "folder", lambda: open_path(CLIPS_DIR)))
         self.body.addWidget(head)
         self.count = muted("")
@@ -109,7 +118,7 @@ class ClipsPage(Page):
 
     def resizeEvent(self, e):  # noqa: N802
         super().resizeEvent(e)
-        cols = max(1, (self.width() - 64) // 264)
+        cols = max(1, (self.width() - 64) // 286)
         if cols != self._cols:
             self._cols = cols
             self.reload()
@@ -118,8 +127,10 @@ class ClipsPage(Page):
         f = self.filter.currentData()
         where = {"all": "1=1", "ready": "c.status='rendered'", "failed": "c.status='failed'",
                  "unposted": "c.status='rendered' AND NOT EXISTS (SELECT 1 FROM posts p WHERE p.clip_id=c.id "
-                             "AND p.status IN ('published','inbox'))",
-                 "posted": "EXISTS (SELECT 1 FROM posts p WHERE p.clip_id=c.id AND p.status IN ('published','inbox'))"}[f]
+                             "AND p.status IN ('published','inbox')) AND COALESCE(c.options,'') NOT LIKE "
+                             "'%\"manual_posted\": true%'",
+                 "posted": "(EXISTS (SELECT 1 FROM posts p WHERE p.clip_id=c.id AND p.status IN ('published','inbox'))"
+                           " OR COALESCE(c.options,'') LIKE '%\"manual_posted\": true%')"}[f]
         order = "c.score DESC, c.id DESC" if self.sort.currentData() == "score" else "c.id DESC"
         return db.query(f"SELECT c.* FROM clips c WHERE {where} ORDER BY {order} LIMIT 300")
 
@@ -134,12 +145,37 @@ class ClipsPage(Page):
         for i, c in enumerate(rows):
             self.grid.addWidget(ClipCard(self, c), i // cols, i % cols)
 
+    STUDIO_URL = "https://www.tiktok.com/tiktokstudio/upload"
+
+    def open_studio(self):
+        QDesktopServices.openUrl(QUrl(self.STUDIO_URL))
+
+    def copy_caption(self, c: dict):
+        from backend.publisher import caption_for  # noqa: WPS433
+        QGuiApplication.clipboard().setText(caption_for(db.get("clips", c["id"]) or c))
+        self.app.toast("Подпись скопирована — вставьте её в TikTok Studio сочетанием Ctrl+V", "success")
+
+    def set_manual(self, c: dict, value: bool):
+        fresh = db.get("clips", c["id"]) or c
+        opts = dict(fresh.get("options") or {})
+        opts["manual_posted"] = value
+        db.update_clip(c["id"], options=opts)
+        self.app.toast("Отмечено: выложен в TikTok" if value else "Отметка снята", "success")
+        self.reload()
+
     def queue_menu(self, c: dict, anchor):
         m = QMenu(self)
+        m.addAction("📋  Копировать подпись").triggered.connect(lambda: self.copy_caption(c))
+        m.addAction("📁  Показать файл в папке").triggered.connect(lambda: reveal(c["path"]))
+        m.addAction("🌐  Открыть TikTok Studio").triggered.connect(self.open_studio)
+        m.addSeparator()
+        if (c.get("options") or {}).get("manual_posted"):
+            m.addAction("↩  Снять отметку «выложен»").triggered.connect(lambda: self.set_manual(c, False))
+        else:
+            m.addAction("✅  Отметить: выложен в TikTok").triggered.connect(lambda: self.set_manual(c, True))
         accs = db.query("SELECT * FROM accounts WHERE connected=1 ORDER BY id")
-        if not accs:
-            a = m.addAction("Сначала подключите аккаунт TikTok")
-            a.triggered.connect(lambda: self.app.go("accounts"))
+        if accs:
+            m.addSeparator()
         for acc in accs:
             name = acc.get("display_name") or acc["label"]
             sub = m.addMenu(name)

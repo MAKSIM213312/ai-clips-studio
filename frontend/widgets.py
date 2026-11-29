@@ -195,7 +195,10 @@ class ToastHost:
         self.layout()
 
     def layout(self) -> None:
-        y = self.window.height() - 24
+        try:
+            y = self.window.height() - 24
+        except RuntimeError:  # окно уже закрыто
+            return
         for t in reversed(self.items[-4:]):
             try:
                 t.adjustSize()
