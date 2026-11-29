@@ -92,10 +92,44 @@ def transcribe(media: str | Path, out_json: str | Path, *, model: str = "small",
         raise TranscribeError(_explain(e)) from e
 
 
+SAMPLE_RATE = 16000
+
+
+def load_audio(media: str | Path, cancel: threading.Event | None = None):
+    """Звук видео → массив 16 кГц моно через FFmpeg (надёжнее, чем встроенный декодер Whisper)."""
+    import subprocess  # noqa: WPS433
+
+    import numpy as np  # noqa: WPS433
+
+    from video_processing.ffmpeg import CREATE_NO_WINDOW, ffmpeg_bin  # noqa: WPS433
+    cmd = [ffmpeg_bin(), "-hide_banner", "-nostdin", "-i", str(media), "-vn", "-ac", "1",
+           "-ar", str(SAMPLE_RATE), "-f", "f32le", "-"]
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, creationflags=CREATE_NO_WINDOW)
+    chunks = []
+    try:
+        while True:
+            if cancel is not None and cancel.is_set():
+                proc.kill()
+                raise CancelledError()
+            buf = proc.stdout.read(4 * SAMPLE_RATE * 30)  # type: ignore[union-attr]
+            if not buf:
+                break
+            chunks.append(buf)
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+        proc.wait()
+    data = b"".join(chunks)
+    if len(data) < 4 * SAMPLE_RATE:
+        raise TranscribeError("Не удалось извлечь звук из видео (звуковая дорожка пустая или повреждена)")
+    return np.frombuffer(data[: len(data) // 4 * 4], dtype=np.float32).copy()
+
+
 def _transcribe(media, out_json, model, device, language, duration, progress, cancel) -> dict:
+    audio = load_audio(media, cancel)
     wm = load_model(model, device)
     segments_iter, info = wm.transcribe(
-        str(media),
+        audio,
         language=None if language in ("", "auto") else language,
         word_timestamps=True,
         vad_filter=True,
@@ -103,7 +137,7 @@ def _transcribe(media, out_json, model, device, language, duration, progress, ca
         beam_size=5,
         condition_on_previous_text=False,
     )
-    total = duration or getattr(info, "duration", 0) or 1
+    total = len(audio) / SAMPLE_RATE or duration or 1
     segments = []
     for seg in segments_iter:
         if cancel is not None and cancel.is_set():

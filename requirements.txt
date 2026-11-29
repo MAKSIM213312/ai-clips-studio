@@ -1,6 +1,7 @@
 # AI Clips Studio — зависимости (Python 3.11, Windows 10)
 PySide6>=6.7,<7            # интерфейс
 faster-whisper>=1.1        # распознавание речи (Whisper) локально
+av>=12,<19                 # av 19 несовместим с faster-whisper 1.2.1 (ошибка metadata_errors)
 opencv-python-headless>=4.9,<5   # слежение за лицом
 numpy>=1.26
 anthropic>=2.0             # Claude API (поиск интересных моментов)
