@@ -237,3 +237,4 @@ assets/music/*
 !assets/music/.gitkeep
 !assets/music/README.txt
 !AI_Clips_Studio.spec
+VERSION_SHA

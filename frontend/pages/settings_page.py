@@ -181,12 +181,36 @@ class SettingsPage(Page):
         cm.lay.addWidget(self.comp)
         cm.lay.addWidget(button("Проверить FFmpeg", "", "refresh", self.check_ffmpeg))
         grid.addWidget(cm, 2, 1)
+
+        # ---------- Обновления ----------
+        up = Card()
+        up.lay.addWidget(h2("Обновления программы"))
+        self.upd_label = muted("")
+        up.lay.addWidget(self.upd_label)
+        urow = QHBoxLayout()
+        self.gh_token = QLineEdit()
+        self.gh_token.setEchoMode(QLineEdit.Password)
+        self.gh_token.setPlaceholderText("(сохранён)" if get_secret("github_token") else
+                                         "ключ GitHub — нужен, если репозиторий закрытый")
+        urow.addWidget(self.gh_token, 1)
+        urow.addWidget(button("Проверить и обновить", "primary", "refresh", self.check_update))
+        up.lay.addLayout(urow)
+        up.lay.addWidget(muted("Ключ GitHub: github.com → аватар → Settings → Developer settings → Personal access "
+                               "tokens → Fine-grained tokens → Generate new token → Repository access: Only select "
+                               "repositories → ai-clips-studio → Permissions: Contents — Read-only → Generate. "
+                               "Если репозиторий открытый (public), ключ не нужен."))
+        up.lay.addStretch(1)
+        grid.addWidget(up, 3, 0, 1, 2)
         for card in (ai, wh, ed, tt, st, cm):
             card.lay.addStretch(1)
         self.body.addLayout(grid)
         self.body.addStretch(1)
 
     def on_show(self):
+        from app.updater import local_version  # noqa: WPS433
+        v = local_version()
+        self.upd_label.setText(f"Установленная версия: {v[:7]}" if v else
+                               "Нажмите «Проверить и обновить», чтобы получить свежую версию.")
         self.disk.setText(f"Свободно: {disk_free_gb():.1f} ГБ · данные: {DATA_DIR}")
         self.check_ffmpeg()
 
@@ -202,6 +226,28 @@ class SettingsPage(Page):
                                                             f"полную сборку FFmpeg (install.bat)" if miss else "") +
                               f"\n{'✅' if secure_storage_available() else '⚠'} Защищённое хранилище ключей")
         run_bg(ffmpeg_capabilities, done)
+
+    def check_update(self):
+        from app.updater import can_self_update, latest, local_version  # noqa: WPS433
+        if self.gh_token.text().strip():
+            set_secret("github_token", self.gh_token.text().strip())
+            self.gh_token.clear()
+            self.gh_token.setPlaceholderText("(сохранён)")
+        if not can_self_update():
+            self.app.toast("Версия из установщика: скачайте новый установщик", "warning")
+            return
+        self.upd_label.setText("Проверяю…")
+
+        def done(info, err):
+            if err:
+                self.upd_label.setText(f"⚠ {err}")
+                return
+            if info["sha"] == local_version():
+                self.upd_label.setText(f"✅ У вас последняя версия ({info['date']})")
+                return
+            self.upd_label.setText(f"Есть новая версия от {info['date']}: {info['message']}")
+            self.app.run_update(info["sha"])
+        run_bg(latest, done)
 
     def test_key(self):
         key = self.api_key.text().strip() or get_secret("anthropic_api_key")

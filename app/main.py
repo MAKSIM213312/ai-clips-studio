@@ -24,7 +24,8 @@ def main() -> int:
     app.setAttribute(Qt.AA_DontShowIconsInMenus, False)
 
     lock = QLockFile(str(CONFIG_DIR / "app.lock"))
-    if not lock.tryLock(100):
+    wait_ms = 20000 if "--after-update" in sys.argv else 100  # после обновления ждём закрытия старой копии
+    if not lock.tryLock(wait_ms):
         QMessageBox.information(None, APP_NAME, "Программа уже запущена.")
         return 0
 
@@ -52,6 +53,7 @@ def main() -> int:
     from frontend.main_window import MainWindow
     win = MainWindow()
     win.show()
+    win.check_updates_on_start()
     log.info("%s %s запущен", APP_NAME, __version__)
     code = app.exec()
     lock.unlock()

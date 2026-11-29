@@ -91,9 +91,15 @@ SYSTEM_PROMPT = """Ты — опытный редактор коротких в�
 - Клип — это непрерывный диапазон фраз first_sentence..last_sentence (номера из расшифровки).
 - Клип должен быть понятен без остального видео: начинается с начала мысли, заканчивается
   её завершением (панчлайн, вывод, реакция). Не обрывай на полуслове.
-- Первые 2–3 секунды должны цеплять — по возможности начинай с самой интересной фразы.
-- Длительность не больше лимита. Не растягивай короткий момент ради длины: если мысль
-  укладывается в 12 секунд — клип 12 секунд.
+- Хороший клип — это мини-история: крючок в первые 2–3 секунды → развитие → развязка
+  (панчлайн, неожиданный вывод, сильная реакция, полезный результат). Без развязки — не клип.
+- Длительность — в указанном диапазоне. Слишком короткий обрывок (5–15 секунд) почти всегда
+  скучный: зритель не успевает понять контекст. Включай подводку и реакцию после развязки,
+  чтобы момент «раскрылся», но не добавляй пустую болтовню.
+- Будь строгим редактором: проходные объяснения, перечисления, технические паузы, приветствия
+  и прощания — не клипы. Ищи места, где зритель удивится, засмеётся, узнает что-то ценное,
+  захочет поспорить или пересмотреть. Если видео обучающее — выбирай самые неожиданные и
+  полезные советы с наглядным результатом, а не рядовые инструкции.
 - Клипы не должны повторяться и пересекаться по смыслу.
 - Не выдумывай содержание, которого нет в расшифровке. Лучше меньше клипов, но сильных.
 - score от 0 до 100 — честная оценка вирусного потенциала (90+ только для исключительных).
@@ -134,7 +140,7 @@ def _call_claude(sents: list[dict], target: int, max_clips: int, lang: str, titl
     import anthropic  # noqa: WPS433
     lang_line = f"Заголовки, описания и хештеги пиши на {LANG_NAME.get(lang, 'том же языке, что и речь в видео')} языке."
     user = (f"Название видео: {title}\n"
-            f"Максимальная длительность клипа: {target} секунд.\n"
+            f"Длительность клипа: от {min_len(target)} до {target} секунд.\n"
             f"Найди до {max_clips} лучших моментов (меньше, если сильных моментов меньше).\n"
             f"{lang_line}\n\nРасшифровка:\n{_transcript_block(sents)}")
     params = dict(
@@ -177,6 +183,33 @@ def _call_claude(sents: list[dict], target: int, max_clips: int, lang: str, titl
     log.info("Claude: найдено %d кандидатов, токены in=%s out=%s", len(data.get("clips", [])),
              msg.usage.input_tokens, msg.usage.output_tokens)
     return data.get("clips", [])
+
+
+def min_len(target: int) -> int:
+    """Минимальная длительность клипа: короткие обрывки скучные."""
+    return max(10, int(round(target * 0.65)))
+
+
+def _extend(sents: list[dict], a: int, b: int, target: float) -> tuple[int, int]:
+    """Слишком короткий момент дополняем соседними фразами (сначала продолжение/реакция, потом подводка)."""
+    need = min_len(int(target))
+
+    def dur(x, y):
+        return sents[y]["end"] - sents[x]["start"]
+
+    while dur(a, b) < need:
+        grew = False
+        if b + 1 < len(sents) and sents[b + 1]["start"] - sents[b]["end"] < 2.5 and dur(a, b + 1) <= target + 0.6:
+            b += 1
+            grew = True
+        if dur(a, b) >= need:
+            break
+        if a > 0 and sents[a]["start"] - sents[a - 1]["end"] < 2.5 and dur(a - 1, b) <= target + 0.6:
+            a -= 1
+            grew = True
+        if not grew:
+            break
+    return a, b
 
 
 def _fit(sents: list[dict], a: int, b: int, target: float) -> tuple[int, int] | None:
@@ -242,7 +275,7 @@ def analyze(transcript: dict, *, title: str, target: int, max_clips: int, min_sc
             fit = _fit(sents, int(r["first_sentence"]), int(r["last_sentence"]), target)
             if not fit:
                 continue
-            a, b = fit
+            a, b = _extend(sents, *fit, target)
             start = max(0.0, sents[a]["start"] - 0.15)
             end = min(video_duration or 1e9, sents[b]["end"] + 0.35)
             ideas.append(ClipIdea(start, end, max(0, min(100, int(r["score"]))), r["title"].strip(),
@@ -291,7 +324,7 @@ def heuristic(sents: list[dict], target: int, duration: float) -> list[ClipIdea]
             b += 1
         span = sents[a:b + 1]
         dur = span[-1]["end"] - span[0]["start"]
-        if dur < min(8, target * 0.5):
+        if dur < min_len(target):
             continue
         text = " ".join(s["text"] for s in span)
         toks = [re.sub(r"[^\w]", "", t.lower()) for t in text.split()]

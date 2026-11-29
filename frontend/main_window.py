@@ -130,6 +130,55 @@ class MainWindow(QMainWindow):
             self.current = key
         page.on_show()
 
+    # ---- обновления ----
+    def check_updates_on_start(self) -> None:
+        from app.updater import can_self_update, latest, local_version  # noqa: WPS433
+        from frontend.widgets import run_bg  # noqa: WPS433
+        if not can_self_update():
+            return
+
+        def done(info, err):
+            if err or not info:
+                log.info("Проверка обновлений: %s", err)
+                return
+            if info["sha"] != local_version():
+                from PySide6.QtWidgets import QMessageBox  # noqa: WPS433
+                r = QMessageBox.question(self, "Доступно обновление",
+                                         f"Есть новая версия программы от {info['date']}:\n«{info['message']}»\n\n"
+                                         "Обновить сейчас? Видео, настройки и ключи сохранятся.")
+                if r == QMessageBox.Yes:
+                    self.run_update(info["sha"])
+        QTimer.singleShot(4000, lambda: run_bg(latest, done))
+
+    def run_update(self, sha: str) -> None:
+        from PySide6.QtWidgets import QMessageBox, QProgressDialog  # noqa: WPS433
+
+        from app.updater import apply_update, restart  # noqa: WPS433
+        from frontend.widgets import Bridge, run_bg  # noqa: WPS433
+        if [j for j in jobs.active() if j["status"] == "running"]:
+            if QMessageBox.question(self, "Идёт обработка", "Сейчас обрабатывается видео. Обновить всё равно? "
+                                    "Обработка продолжится после перезапуска.") != QMessageBox.Yes:
+                return
+        dlg = QProgressDialog("Обновление…", None, 0, 0, self)
+        dlg.setWindowTitle("Обновление программы")
+        dlg.setMinimumWidth(380)
+        dlg.setCancelButton(None)
+        dlg.setWindowModality(Qt.WindowModal)
+        dlg.show()
+        bridge = Bridge()
+        self._upd_bridge = bridge
+        bridge.done.connect(lambda msg, _: dlg.setLabelText(msg))
+
+        def done(_r, err):
+            dlg.close()
+            if err:
+                QMessageBox.warning(self, "Обновление", str(err))
+                return
+            QMessageBox.information(self, "Обновление", "Программа обновлена и сейчас перезапустится.")
+            restart()
+            self.close()
+        run_bg(lambda: apply_update(sha, lambda m: bridge.done.emit(m, None)), done)
+
     def toast(self, text: str, level: str = "info") -> None:
         self.toasts.show(text, level)
 

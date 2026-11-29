@@ -21,10 +21,11 @@ log = logging.getLogger(__name__)
 KEYRING_SERVICE = "AI_Clips_Studio"
 
 DEFAULTS: dict[str, Any] = {
+    "settings_version": 2,
     "ai": {
         "provider": "claude",          # claude | heuristic
         "model": "claude-opus-5-5",
-        "effort": "medium",
+        "effort": "high",
         "max_clips": 8,
         "min_score": 55,
         "content_language": "auto",    # язык заголовков: auto | ru | uk | en
@@ -42,7 +43,7 @@ DEFAULTS: dict[str, Any] = {
     },
     "editor": {
         "remove_silence": True,
-        "silence_gap": 0.45,           # паузы длиннее (сек) вырезаются
+        "silence_gap": 0.7,            # паузы длиннее (сек) вырезаются
         "face_tracking": True,
         "dynamic_zoom": True,
         "enhance_audio": True,
@@ -135,6 +136,22 @@ class Settings:
                 self.data = _merge(DEFAULTS, json.loads(SETTINGS_PATH.read_text(encoding="utf-8")))
             except Exception:
                 log.exception("settings.json повреждён — использую настройки по умолчанию")
+        self._migrate()
+
+    def _migrate(self) -> None:
+        """Обновление старых сохранённых настроек под новые значения по умолчанию."""
+        ver = int(self.data.get("settings_version", 1))
+        if ver < 2:
+            if self.data["ai"].get("effort") == "medium":
+                self.data["ai"]["effort"] = "high"          # точнее выбор моментов
+            if float(self.data["editor"].get("silence_gap", 0.45)) <= 0.45:
+                self.data["editor"]["silence_gap"] = 0.7    # меньше «рваных» склеек
+            self.data["settings_version"] = 2
+            if SETTINGS_PATH.exists():
+                try:
+                    self.save()
+                except Exception:
+                    log.exception("Не удалось сохранить обновлённые настройки")
 
     def save(self) -> None:
         with self._lock:
